@@ -25,7 +25,7 @@ button and the RFC 8058 one-click of `List-Unsubscribe` — it unsubscribes only
 `Newsletters::resolveToken()` / `find()` / `recipients()`. **Stage 5:** the backend screens —
 Newsletter › Newsletter (list, the window with Inhalt / Empfänger / Versand, test mail and send
 dialogs) and Newsletter › Marketing-Datensätze (every address with its answer to advertising, Sperrliste,
-paste / CSV import), a dashboard entry, and
+paste / CSV import), Newsletter › Anmeldungen (the public sign-ups, ADR-064), a dashboard entry, and
 for a project's own button `Newsletters::windowUrl()` / `findBySource()`.
 
 **The advertising page** (ADR-063 decision 17, 2026-12-17): `GET /mail-einstellungen/<token>` and its POST
@@ -56,6 +56,11 @@ anonymisieren») anonymises the recipient rows of every newsletter whose send en
 months ago — the counts stay, e-mail, name, reference and values go; its links then open nothing. It
 ships WITHOUT a schedule: switch it on in Service › Jobs (e.g. weekly). The suppression list and the
 subscribers are not touched.
+
+**Retention of sign-up requests** (ADR-064 decision 19, 2026-12-19): the job `signup-retention` («Anmeldungen
+aufräumen») deletes a public sign-up request nobody confirmed 30 days after the submit (never while its link is valid), a handed-over one 12
+months after the confirmation — a failed or interrupted one never. It ships WITHOUT a schedule as well; every
+new request deletes up to 100 overdue ones by the same rule, so the table stays clean while it is off.
 
 **The marketing record decides who gets a newsletter** (ADR-063, stage 6, 2026-12-17). One record per
 e-mail address (`newsletter_subscriber`) holds the person's answer to advertising: yes, no, never asked. Every
