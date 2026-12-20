@@ -45,6 +45,7 @@
  * @var \Z77\Module\Newsletter\Entities\Newsletter $newsletter
  * @var array{title: string, subject: string, preheader: string, blocks: array, source: string, params: array} $form
  * @var list<string> $errors
+ * @var array<int, list<array<string, mixed>>> $blockFaults a refused save: block index ⇒ its faults, shown at the fields
  * @var int    $tab
  * @var string $stamp
  * @var bool   $editable
@@ -60,8 +61,8 @@
  * @var \Z77\Module\Newsletter\Ui\SendStatus $status
  * @var array<string, string> $adminLinks
  * @var bool   $hasLinks
- * @var array<int, string> $choices  the preview's recipients, candidate index => «Name <email>»
- * @var int|null $pv
+ * @var string|null $pv     the preview's recipient by its key (`LiveList::keyOf()`)
+ * @var string $pickUrl     «Empfänger wählen» for the preview, '' = nobody to choose from
  * @var \Z77\Module\Newsletter\Mail\RenderedMail|null $preview
  * @var string $previewError
  * @var string $previewTo
@@ -111,7 +112,7 @@ $copy  = $open($actionBase . '/add?from=copy&copy=' . $id, 'Kopieren', 'be-btn b
 $tones = ['draft' => '', 'template' => '', 'scheduled' => ' be-status-field--accent', 'sending' => ' be-status-field--accent',
     'aborted' => ' be-status-field--warn', 'sent' => ' be-status-field--good', 'closed' => ''];
 $extra = '<span class="be-status-field' . ($tones[$status->state] ?? '') . '"><span class="be-status-field__label">Status</span><span class="be-status-field__dot"></span><span class="be-status-field__name">' . e($status->label) . '</span></span>';
-$test  = $actionBase . '/test?id=' . $id . ($pv !== null ? '&pv=' . $pv : '');
+$test  = $actionBase . '/test?id=' . $id . ($pv !== null ? '&pv=' . rawurlencode($pv) : '');
 if ($isNew) {
     $extra .= $waiting('Testmail …', 'be-btn be-btn--ghost');
     $extra .= $waiting('Senden …', 'be-btn be-btn--confirm-open');
@@ -149,12 +150,20 @@ $tabs = $isNew ? [1 => 'Inhalt', 2 => 'Empfänger'] : [1 => 'Inhalt', 2 => 'Empf
 $count = $live !== null ? ($live['problems'] === [] ? (int) $live['included'] : null) : ($state === 'draft' ? null : $status->total);
 $part       = fn(string $name, array $context): string => $this->partial(\Z77\Module\Newsletter\Ui\NewsletterLayout::TPL . '/' . $name, $context, \Z77\Module\Newsletter\Ui\NewsletterLayout::NS);
 $fieldValue = static fn(string $key): string => (string) ($form[$key] ?? '');
+
+// What a refused save marks on «Inhalt»: the empty title and the fields of the blocks. «n Fehler»
+// goes to the first (the block editor's script to the first inside the blocks).
+$blockFaults  = $blockFaults ?? [];
+$titleMissing = $errors !== [] && $fieldValue('title') === '';
+$refused      = ['count' => (int) $titleMissing + array_sum(array_map('count', $blockFaults)),
+    'target' => 'nl-' . $key . ($titleMissing ? '-title' : '-blocks')];
 ?>
 <div class="be-list"<?= $winAttr ?>>
     <?= $this->partial('partials/modalActions', [
         'submit'      => $editable ? 'Speichern' : '',
         'submitAttrs' => ['form' => $formId],
         'extra'       => $extra,
+        'errors'      => $refused,
         'cancel'      => $window ? '' : 'Zur Liste',
         'cancelHref'  => $window ? '' : $actionBase . '/list',
     ], 'Z77\\Shared') ?>
@@ -198,7 +207,8 @@ $fieldValue = static fn(string $key): string => (string) ($form[$key] ?? '');
                     <fieldset class="be-form__fieldset"<?= $editable ? '' : ' disabled' ?>>
                         <div class="be-form__field" data-z77-field-wrapper>
                             <label for="nl-<?= e($key) ?>-title">Titel</label>
-                            <input type="text" id="nl-<?= e($key) ?>-title" name="title" value="<?= e($fieldValue('title')) ?>" maxlength="<?= \Z77\Module\Newsletter\Entities\Newsletter::TITLE_LENGTH ?>" required>
+                            <input type="text" id="nl-<?= e($key) ?>-title" name="title" value="<?= e($fieldValue('title')) ?>" maxlength="<?= \Z77\Module\Newsletter\Entities\Newsletter::TITLE_LENGTH ?>" required<?= $titleMissing ? ' aria-invalid="true"' : '' ?>>
+                            <?php if ($titleMissing): ?><small class="be-form__field-error" data-z77-field-error>Der Titel fehlt.</small><?php endif; ?>
                         </div>
                         <div class="be-form__field" data-z77-field-wrapper>
                             <label for="nl-<?= e($key) ?>-subject">Betreff</label>
@@ -218,11 +228,14 @@ $fieldValue = static fn(string $key): string => (string) ($form[$key] ?? '');
                         </div>
                     </div>
                     <?= $this->partial('partials/blockEditor', [
-                        'schemas'   => $schemas,
-                        'types'     => $types,
-                        'blocks'    => $form['blocks'],
-                        'name'      => 'blocks',
-                        'documents' => $documents,
+                        'schemas'      => $schemas,
+                        'types'        => $types,
+                        'descriptions' => $descriptions ?? [],
+                        'blocks'       => $form['blocks'],
+                        'name'         => 'blocks',
+                        'documents'    => $documents,
+                        'faults'       => $blockFaults,
+                        'id'           => $blockFaults !== [] ? 'nl-' . $key . '-blocks' : '',
                     ], 'Z77\\Shared') ?>
                     <?php else: ?>
                     <p class="be-form__hint">Der Inhalt ist ab «Geplant» eingefroren.</p>
@@ -231,20 +244,22 @@ $fieldValue = static fn(string $key): string => (string) ($form[$key] ?? '');
                 </form>
 
                 <div data-nl-preview="<?= e($key) ?>" class="be-sticky-pane">
-                    <?php if ($choices !== []): ?>
-                    <form method="get" action="<?= e($actionBase . ($isNew ? '/add' : '/edit')) ?>" data-window-form="change" class="be-form__field">
+                    <?php if ($pickUrl !== ''): ?>
+                    <?php /* «Empfänger wählen» writes `pv` (`set-value`); its `change` loads the window again for
+                        that person. The preview renders the SAVED state: field and link wait while the form holds
+                        unsaved changes (core.js `data-dirty-locks`, owner 2026-12-08) — a choice made
+                        in a picker that was already open then changes nothing and loses nothing. */ ?>
+                    <form method="get" action="<?= e($actionBase . ($isNew ? '/add' : '/edit')) ?>" data-window-form="change" class="be-form__field" data-help-key="preview">
                         <?php foreach ($isNew ? $newQuery : ['id' => (string) $id] as $qName => $qValue): ?>
                         <input type="hidden" name="<?= e($qName) ?>" value="<?= e($qValue) ?>">
                         <?php endforeach; ?>
                         <input type="hidden" name="tab" value="1">
-                        <label for="nl-<?= e($key) ?>-pv">Mail anzeigen für</label>
-                        <?php // The preview renders the SAVED state: it waits while the form holds
-                              // unsaved changes (core.js `data-dirty-locks`, owner 2026-12-08). ?>
-                        <select id="nl-<?= e($key) ?>-pv" name="pv" data-help-key="preview" data-dirty-locks="<?= e($formId) ?>" data-dirty-locks-title="Erst speichern — die Vorschau zeigt den gespeicherten Stand">
-                            <?php foreach ($choices as $index => $who): ?>
-                            <option value="<?= (int) $index ?>"<?= $index === $pv ? ' selected' : '' ?>><?= e($who) ?></option>
-                            <?php endforeach; ?>
-                        </select>
+                        <input type="hidden" id="nl-<?= e($key) ?>-pv" name="pv" value="<?= e((string) $pv) ?>" autocomplete="off" data-dirty-locks="<?= e($formId) ?>">
+                        <span class="be-form__label">Mail anzeigen für</span>
+                        <span class="be-customer">
+                            <span class="be-customer__who"><strong class="be-customer__name"><?= e($previewTo) ?></strong></span>
+                            <a class="be-customer__change" href="<?= e($pickUrl) ?>" data-window-open="<?= e($pickUrl) ?>" data-dirty-locks="<?= e($formId) ?>" data-dirty-locks-title="Erst speichern — die Vorschau zeigt den gespeicherten Stand">Empfänger wechseln</a>
+                        </span>
                     </form>
                     <?php endif; ?>
                     <?php if (!empty($previewNote)): ?>

@@ -46,7 +46,7 @@
 
 <section data-help-field="preview">
 <h3>Mail anzeigen für</h3>
-<p>Die echte Mail für einen Empfänger aus der Liste — seine Anrede, seine Werte. Die Auswahl zeigt sie für einen anderen. Die Vorschau zeigt die gespeicherte Fassung; nach «Speichern» ist sie neu. Ungespeichertes geht beim Wechsel des Empfängers verloren — vorher speichern.</p>
+<p>Die echte Mail für einen Empfänger aus der Liste — seine Anrede, seine Werte. <strong>Empfänger wechseln</strong> öffnet die Liste aller Empfänger, die sie bekommen: ein Klick in die Liste öffnet die Suche der Spalte, das Häkchen links nimmt den Empfänger. Auch die Testmail nimmt die Daten dieses Empfängers. Die Vorschau zeigt die gespeicherte Fassung; nach «Speichern» ist sie neu. Solange etwas nicht gespeichert ist, lässt sich der Empfänger nicht wechseln. Steht der gewählte Empfänger nicht mehr in der Liste, zeigt die Vorschau einen anderen und sagt es.</p>
 </section>
 
 <section data-help-field="source">
@@ -64,7 +64,7 @@
 
 <section data-help-field="p-group">
 <h3>Gruppe</h3>
-<p><strong>Alle</strong>, oder nur die Adressen aktiver Kontakte einer Kontaktgruppe (Stammdaten › Kontakte › Kontaktgruppen). Eine Gruppe steht mit ihrem Pfad in der Liste, z. B. «Kunden › Schweiz › Deutsch», und schliesst ihre Untergruppen ein: «Kunden» erreicht auch die Kontakte in «Kunden › Schweiz».</p>
+<p><strong>Alle</strong>, oder nur die Adressen aktiver Kontakte einer Kontaktgruppe (Stammdaten › Kontakte › Kontaktgruppen). Eine Gruppe steht mit ihrem Pfad im Feld, z. B. «Kunden › Schweiz», und schliesst ihre Untergruppen ein: «Kunden» erreicht auch die Kontakte in «Kunden › Schweiz». Das Feld öffnet den ganzen Baum: ein Suchfeld findet eine Gruppe auf allen Ebenen, «›» öffnet die nächste Ebene, «×» stellt wieder «Alle» ein.</p>
 <p>Mit einer <strong>Rolle</strong> zusammen gilt beides: «Debitor» und «Kunden › Schweiz» erreicht nur die Debitoren dieser Gruppe.</p>
 <p>Die Mitglieder zählen, wie sie beim Senden sind — bei einem geplanten Versand zum geplanten Zeitpunkt; was danach in der Gruppe ändert, betrifft einen gesendeten Newsletter nicht mehr. Wird die gewählte Gruppe gelöscht, sendet der Newsletter nicht: «Die gewählte Gruppe gibt es nicht mehr — bitte eine andere wählen.»</p>
 </section>
@@ -92,7 +92,7 @@
 
 <section data-help-field="sender">
 <h3>Senden als</h3>
-<p>In wessen Namen der Newsletter geht — eine deiner Absender-Angaben (System › Benutzer, dein User › «Absender für E-Mails»); vorgewählt ist die erste. Die Empfänger sehen den Anzeigenamen als Absender, ihre Antwort geht an die gewählte Adresse. Die Absender-Adresse selbst bleibt die des eingerichteten Mail-Kontos, damit die Mails nicht als Spam gelten. Die Testmail trägt denselben Absender.</p>
+<p>In wessen Namen der Newsletter geht — eine deiner Absender-Angaben (System › Benutzer, dein User › «Absender für E-Mails»); vorgewählt ist die der letzten Testmail, sonst die erste. Die Empfänger sehen den Anzeigenamen als Absender, ihre Antwort geht an die gewählte Adresse. Die Absender-Adresse selbst bleibt die des eingerichteten Mail-Kontos, damit die Mails nicht als Spam gelten. Die Testmail trägt denselben Absender.</p>
 <p>Hast du keine Absender-Angabe, steht «Erfasse zuerst eine E-Mail an deinem User.» und es gibt keinen Knopf — weder für den Newsletter noch für die Testmail. Gewählt wird beim Senden: ein kopierter Newsletter übernimmt den Absender nicht, ihn signiert, wer ihn sendet. Geplant gilt der beim Planen gewählte Absender; «Erneut senden» und «Versand fortsetzen» behalten den des Versands.</p>
 </section>
 

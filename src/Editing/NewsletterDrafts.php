@@ -305,23 +305,36 @@ final class NewsletterDrafts
     }
 
     /**
-     * Deletes a DRAFT or a TEMPLATE with its manual exclusions and its test rows. A scheduled or sent
+     * Deletes a DRAFT or a TEMPLATE with its test rows and its manual exclusions — the ONE delete rule,
+     * of the screens and of {@see \Z77\Module\Newsletter\Newsletters::deleteDraft()}. A scheduled or sent
      * newsletter is never deleted (its recipients and their links stay — «Abschliessen» ends them).
+     * One that is already gone is no error.
      *
-     * @throws \LogicException not a draft / template
+     * One unit of work (inside an open one it joins), judged on the row as it is NOW, under its lock: a
+     * send or a schedule of another window either waits and finds no draft any more, or came first and
+     * the deletion is refused. LOCK ORDER: the newsletter's row first, as the freeze takes it; then the
+     * recipient rows before the exclusions, as the deletion of a contact does (`NewsletterContactUsage`).
+     *
+     * @param bool $templates false = a template is refused too
+     * @throws \LogicException not a draft / template — nothing deleted, an open unit of work rolls back as a whole
      */
-    public function delete(Newsletter $newsletter): void
+    public function delete(int $id, bool $templates = true): void
     {
-        if ($newsletter->getState() !== NewsletterView::STATE_DRAFT || $newsletter->getSendStartedAt() !== null) {
-            throw new \LogicException('Nur ein Entwurf oder eine Vorlage kann gelöscht werden.');
-        }
-        $id = (int) $newsletter->getId();
-        $this->exclusions()->removeOf($id);
-        /** @var NewsletterRecipientRepository $recipients */
-        $recipients = $this->em->getRepository(NewsletterRecipient::class);
-        $recipients->removeTestRowsOf($id);
-        $this->em->remove($newsletter);
-        $this->em->flush();
+        $this->em->getTransaction(Newsletter::class)->run(function () use ($id, $templates): void {
+            $newsletter = $this->newsletters()->locked($id);
+            if ($newsletter === null) {
+                return;
+            }
+            if ($newsletter->getState() !== NewsletterView::STATE_DRAFT || $newsletter->getSendStartedAt() !== null || (!$templates && $newsletter->isTemplate())) {
+                throw new \LogicException($templates ? 'Nur ein Entwurf oder eine Vorlage kann gelöscht werden.' : 'Nur ein Entwurf kann gelöscht werden.');
+            }
+            /** @var NewsletterRecipientRepository $recipients */
+            $recipients = $this->em->getRepository(NewsletterRecipient::class);
+            $recipients->removeTestRowsOf($id);
+            $this->exclusions()->removeOf($id);
+            $this->em->remove($newsletter);
+            $this->em->flush();
+        });
     }
 
     // ── reads ────────────────────────────────────────────────────────────
@@ -351,6 +364,17 @@ final class NewsletterDrafts
         }
 
         return $labels;
+    }
+
+    /** @return array<string, string> type => the block's one sentence, only the types that have one ({@see \Z77\Module\Newsletter\Block\DescribesBlock}) */
+    public function blockDescriptions(): array
+    {
+        $descriptions = [];
+        foreach ($this->blocks->types() as $type) {
+            $descriptions[$type] = $this->blocks->description($type);
+        }
+
+        return array_filter($descriptions, static fn(string $text): bool => $text !== '');
     }
 
     /** @return array<string, string> source key => label (the recipient tab's select) */
@@ -395,11 +419,36 @@ final class NewsletterDrafts
         return "Die Art «{$basis}» gibt es nicht.";
     }
 
+    /**
+     * What a save refuses in $blocks, with its place: block index ⇒ its faults, as the block editor
+     * shows them at the field (`partials/blockEditor` `faults`). The documents $newsletter already
+     * references are not checked again. The texts of {@see saveContent()} are made from it.
+     *
+     * @param list<mixed> $blocks
+     * @return array<int, list<array{field?: string, row?: int, sub?: string, message: string, text: string}>>
+     */
+    public function blockFaults(Newsletter $newsletter, array $blocks): array
+    {
+        $found     = [];
+        $validator = new BlockSchemaValidator($this->documents, BlockSchemaValidator::documentIds($newsletter->getBlocks(), $this->schemas()));
+        foreach ($blocks as $index => $block) {
+            [$type, $data] = NewsletterRenderer::split($block);
+            $faults = $this->blocks->has($type)
+                ? $validator->faults($data, $this->blocks->get($type)->schema())
+                : [['message' => 'Unbekannter Blocktyp.', 'text' => "unbekannter Blocktyp «{$type}»."]];
+            if ($faults !== []) {
+                $found[$index] = $faults;
+            }
+        }
+
+        return $found;
+    }
+
     // ── internals ────────────────────────────────────────────────────────
 
     /**
      * The content check of {@see saveContent()} and {@see createFrom()}: each block against its
-     * type's schema — the documents $newsletter already references are not checked again —, the title.
+     * type's schema ({@see blockFaults()}), the title.
      *
      * @return list<string>
      */
@@ -408,16 +457,13 @@ final class NewsletterDrafts
         if (!is_array($blocks) || !array_is_list($blocks)) {
             return ['Die Blöcke konnten nicht gelesen werden — bitte neu laden.'];
         }
-        $errors    = [];
-        $validator = new BlockSchemaValidator($this->documents, BlockSchemaValidator::documentIds($newsletter->getBlocks(), $this->schemas()));
-        foreach ($blocks as $index => $block) {
-            [$type, $data] = NewsletterRenderer::split($block);
-            if (!$this->blocks->has($type)) {
-                $errors[] = 'Block ' . ($index + 1) . ": unbekannter Blocktyp «{$type}».";
-                continue;
+        $errors = [];
+        foreach ($this->blockFaults($newsletter, $blocks) as $index => $faults) {
+            [$type] = NewsletterRenderer::split($blocks[$index]);
+            $where  = 'Block ' . ($index + 1) . ($this->blocks->has($type) ? ' (' . $this->blocks->get($type)->label() . ')' : '');
+            foreach ($faults as $fault) {
+                $errors[] = $where . ': ' . $fault['text'];
             }
-            $mailBlock = $this->blocks->get($type);
-            array_push($errors, ...$validator->errors($data, $mailBlock->schema(), 'Block ' . ($index + 1) . ' (' . $mailBlock->label() . ')'));
         }
         if (trim($title) === '') {
             $errors[] = 'Der Titel fehlt.';

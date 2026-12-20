@@ -3,6 +3,7 @@
 namespace Z77\Module\Newsletter\Repositories;
 
 use Doctrine\DBAL\ArrayParameterType;
+use Doctrine\DBAL\LockMode;
 use Doctrine\DBAL\ParameterType;
 use Z77\Module\Newsletter\Entities\Newsletter;
 use Z77\Module\Newsletter\NewsletterView;
@@ -40,6 +41,34 @@ class NewsletterRepository extends DoctrineRepository
         }
 
         return $newsletter instanceof Newsletter ? $newsletter : null;
+    }
+
+    /**
+     * The newsletter with its row LOCKED (`SELECT … FOR UPDATE`) until the caller's unit of work ends;
+     * null = no such row. The same row every transition below updates FIRST, so a send, a schedule or
+     * the job's freeze waits for the caller — or the caller for it, and then reads its result: both
+     * reads here are LOCKING reads, they see the latest commit even when this unit of work read the
+     * newsletter before (its snapshot and the Identity Map would still say «draft»).
+     *
+     * @throws \LogicException outside a unit of work, or inside one already marked rollback-only (DOCTRINE-TX-008)
+     */
+    public function locked(int $id): ?Newsletter
+    {
+        if (!$this->connection()->isTransactionActive()) {
+            throw new \LogicException('locked() needs an open unit of work — the row lock holds until commit');
+        }
+        if ($this->isTransactionRollbackOnly()) {
+            throw new \LogicException(
+                "Newsletter: refused to lock newsletter {$id} — the unit of work is already marked rollback-only, and after a deadlock "
+                . 'the statements that follow could be committed outside it (DOCTRINE-TX-008). Nothing was written.'
+            );
+        }
+        // Asked first: for an entity loaded before, find() answers the old copy although the row is gone.
+        if ($this->connection()->fetchOne('SELECT id FROM ' . self::TABLE . ' WHERE id = ? FOR UPDATE', [$id]) === false) {
+            return null;
+        }
+
+        return $this->em()->find(Newsletter::class, $id, LockMode::PESSIMISTIC_WRITE);
     }
 
     // ── reads of the job ─────────────────────────────────────────────────
@@ -238,6 +267,20 @@ class NewsletterRepository extends DoctrineRepository
             . ' WHERE n.state = ? AND n.closed_at IS NULL AND n.sent_at >= ? AND r.state = ? AND r.reason NOT IN (?)',
             [NewsletterView::STATE_SENT, $since->format(self::DATETIME), 'failed', $ignoredReasons === [] ? [''] : $ignoredReasons],
             [ParameterType::STRING, ParameterType::STRING, ParameterType::STRING, ArrayParameterType::STRING]
+        );
+    }
+
+    /**
+     * «Senden als» of a test mail, remembered on the draft: the next dialog proposes it
+     * (NEWSLETTER-SENDER-003). No transition and no edit — `updated_at` stays, so an open window is
+     * not outdated by it; a newsletter that is no draft any more keeps what it was sent with.
+     */
+    public function rememberSender(int $id, SenderIdentity $sender, ?int $senderUserId): void
+    {
+        [$set, $params] = self::withSender('', [], $sender, $senderUserId);
+        $this->connection()->executeStatement(
+            'UPDATE ' . self::TABLE . ' SET ' . ltrim($set, ', ') . ' WHERE id = ? AND state = ? AND send_started_at IS NULL',
+            [...$params, $id, NewsletterView::STATE_DRAFT]
         );
     }
 
